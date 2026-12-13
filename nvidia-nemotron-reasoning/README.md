@@ -5,7 +5,7 @@
 > **Standing**: 🥉 **Rank 256 / 4,185 (Top 6.1% · Kaggle Bronze)**  
 > **Competition**: [NVIDIA Nemotron Model Reasoning Challenge](https://www.kaggle.com/competitions/nvidia-nemotron-model-reasoning-challenge)  
 > **Backbone**: `nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-BF16`（Hybrid Mamba-2 SSM + GQA Transformer + 128-Expert MoE，30B 总参 / ~3B 激活）  
-> **Quick Links**: [压缩与预检源码](src/qr_svd_rank_compress.py) · [Rank 8/16/32 实验脚本](examples/rank_sweep.py) · [CPU 参考 Notebook](notebooks/nemotron-lora-sft-and-verify.ipynb) · [单元测试](tests/test_qr_svd_rank_compress.py)
+> **Quick Links**: [压缩与预检源码](src/qr_svd_rank_compress.py) · [合成压缩基准](examples/rank_sweep.py) · [真实 30B 适配器谱分析](examples/analyze_real_adapter.py) · [CPU 参考 Notebook](notebooks/nemotron-lora-sft-and-verify.ipynb) · [后续实验规划](../docs/FUTURE_EXPERIMENTS.md)
 
 > **权重来源与范围**：受限于单卡训练时长预算（在单卡 RTX Pro 6000 上跑完 ~7,830 条 8192 长上下文 CoT 需近 7 小时/epoch），本人在围绕官方 `0.53` Starter 开展微调配置试验、Blackwell 算子排障与适配器校验后，**最终线上提交对比验证并采用了社区公开的高分 `r≤32` 适配器**（[`kienngx/nemotron-nano-30b-trained/triton/tinker-adapter/1`](https://www.kaggle.com/competitions/nvidia-nemotron-model-reasoning-challenge/models) · [作者公开训练 Notebook](https://www.kaggle.com/code/kienngx/nvidia-nemotron-training-copy-run-instantly)）。本仓库聚焦于**可独立验证的 Thin-QR + SVD 低秩压缩算法、真实 `safetensors` 提交包预检工程、Hybrid MoE 关键技术机理与金牌符号求解器复盘**。
 
@@ -60,6 +60,32 @@ NVIDIA Research 发起本赛题旨在检验小激活参数开源大模型在**�
 
 </details>
 
+### 2.2 真实 30B Hybrid MoE 公开适配器全层奇异值谱实测（6,005 对张量）
+
+为验证上述低秩分解在真实 30B Hybrid MoE 权重上的表现，我们使用 [`examples/analyze_real_adapter.py`](examples/analyze_real_adapter.py)（基于 `mmap` 流式解码与同一套 `compress_lora_sum_qr_svd` 引擎）在纯 CPU 上扫描了完整公开适配器 `kienngx/nemotron-nano-30b-trained/triton/tinker-adapter/1`（`3.31 GiB`、`12,010` 个 FP32 张量、`6,005` 对 `rank=32` LoRA，SHA-256 前缀 `e831c5263951c012`，全量分析耗时 `93.63s`，`validate_adapter_dir` 零错误通过），并将紧凑汇总结果保存在 [`examples/real_adapter_summary.json`](examples/real_adapter_summary.json)：
+
+![Real 30B Hybrid MoE LoRA: Effective Rank by Module Group](../assets/real_adapter_spectrum.svg)
+
+| 架构组 | 模块 | LoRA 对数 | 平均有效秩 (`eff_r`) | `k90` | `k95` | `r=8` L2 保留 | `r=8` 相对误差 | `r=16` L2 保留 | `r=16` 相对误差 |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **GQA Attention** | `k_proj` | `6` | **`26.37`** | `17.0` | `22.2` | `73.82%` | `0.5093` | `89.19%` | `0.3272` |
+| **GQA Attention** | `v_proj` | `6` | `22.10` | `10.8` | `16.5` | `86.03%` | `0.3649` | `94.65%` | `0.2244` |
+| **Mamba-2 SSM** | `in_proj` | `23` | `21.97` | `10.0` | `17.4` | `88.21%` | `0.3403` | `94.25%` | `0.2378` |
+| **MoE Shared Expert** | `shared.down_proj` | `23` | `21.79` | `10.4` | `16.6` | `87.32%` | `0.3489` | `94.39%` | `0.2307` |
+| **Mamba-2 SSM** | `out_proj` | `23` | `21.05` | `9.1` | `15.6` | `89.18%` | `0.3240` | `95.16%` | `0.2156` |
+| **MoE Shared Expert** | `shared.up_proj` | `23` | `20.60` | `8.4` | `15.8` | `89.64%` | `0.3164` | `94.88%` | `0.2223` |
+| **GQA Attention** | `q_proj` | `6` | `20.18` | `8.5` | `13.7` | `89.13%` | `0.3147` | `95.46%` | `0.2032` |
+| **GQA Attention** | `o_proj` | `6` | `19.89` | `7.0` | `12.7` | `91.70%` | `0.2862` | `96.59%` | `0.1833` |
+| **MoE Routed Experts** | `down_proj` | `2,944` | `15.73` | `4.7` | `7.7` | `94.98%` | `0.2052` | `98.18%` | `0.1236` |
+| **MoE Routed Experts** | `up_proj` | `2,944` | `13.25` | `1.3` | `3.6` | `97.24%` | `0.1639` | `98.80%` | `0.1077` |
+| **LM Head** | `lm_head` | `1` | **`3.70`** | `1.0` | `1.0` | `99.92%` | `0.0280` | `99.98%` | `0.0157` |
+| **全模型汇总** | **OVERALL** | **`6,005`** | **`14.62`** | **`3.1`** | **`5.9`** | **`95.95%`** | **`0.1875`** | **`98.41%`** | **`0.1178`** |
+
+三项基于真实权重的工程发现：
+1. **核心骨干与路由专家出现明显秩分化**：仅占总数 `1.9%`（`116 / 6,005`）的全 token 共享骨干层——**GQA Attention**（均有效秩 `22.13`，`k_proj` 高达 `26.37`）、**Mamba-2 SSM**（`21.51`）与 **MoE Shared Expert**（`21.19`）——能量分散在较宽子空间（`k95 = 15.6–22.2`），若压缩至 `r=8` 会产生 `0.29–0.51` 的相对 Frobenius 误差；而占总数 **`98.1%`（`5,888` 对）的 128 路路由 MoE 专家**能量高度集中（`up_proj` 平均 `k95 = 3.6`、`down_proj` 为 `7.7`），其中 **`layers.20.mixer.experts.40.up_proj`** 在整个微调后仍保持精确全零（直接验证了实现中零矩阵分支的必要性）。
+2. **`lm_head` 呈极端低秩更新**：输出头有效秩仅 `3.70`，第 1 个奇异方向即占超过 `95%` 的 L2 能量（`k95 = 1.0`，`r=8` 相对误差仅 `0.0280`），说明推理适配器在输出头主要承担格式/边界词元偏置而非高维词表重排。
+3. **非均匀 `rank_pattern` 启示与实测边界**：在压缩或受限秩微调中，**保住 GQA、Mamba-2 与 Shared Expert 的高秩并收紧路由专家与 `lm_head`**，比全层统一降秩更符合真实奇异值分布。需注意本实验测量的是**已导出为 `r=32` 的公开适配器**上的 `32 → 16 / 8` 重构误差，不等价于未合并前 `64 → 32` 融合压缩或 vLLM 端到端准确率掉点（相关 GPU 评测已记入 [后续实验规划](../docs/FUTURE_EXPERIMENTS.md)）。
+
 ---
 
 ## 3. 可复现核心工程二：从模拟字节升级到真实 `safetensors` PEFT 预检
@@ -67,8 +93,9 @@ NVIDIA Research 发起本赛题旨在检验小激活参数开源大模型在**�
 初版提交校验器只检查 ZIP 文件名与 `adapter_config.json` 字段，连塞入 `b"mock-weights"` 都能通过测试。赛后我们将其重构为**流式 `safetensors` 头部预检 + 原子打包工具**（[`src/qr_svd_rank_compress.py`](src/qr_svd_rank_compress.py)），并将 `b"mock-weights"` 转为明确的失败回归用例：
 
 ```bash
-# 直接在 CPU 上对任意 Kaggle submission.zip 做结构与张量秩预检（支持 --max-rank）
+# 直接在 CPU 上对任意 Kaggle submission.zip 或解包后的适配器目录做结构与张量秩预检（支持 --max-rank）
 python nvidia-nemotron-reasoning/src/qr_svd_rank_compress.py submission.zip
+python nvidia-nemotron-reasoning/src/qr_svd_rank_compress.py path/to/adapter_dir
 ```
 
 | 预检层级 | 会被拦截的典型错误 |
@@ -117,13 +144,18 @@ flowchart LR
 
 ## 5. 本地复现与自检
 
-在仓库根目录安装 CPU 依赖后，数秒内可运行完整压缩基准、14+ 项单元测试以及可执行的 CPU Notebook：
+在仓库根目录安装 CPU 依赖后，数秒内可运行合成压缩基准、18 项单元测试以及可执行的 CPU Notebook；若本地已下载公开 PEFT 适配器，可直接对其运行全层流式奇异值谱分析（纯 NumPy，兼容 `BF16 / F16 / F32`）：
 
 ```bash
 python -m pip install -r requirements.txt
 python nvidia-nemotron-reasoning/examples/rank_sweep.py
 python -m unittest discover -s nvidia-nemotron-reasoning/tests -v
+
+# 可选：对本地真实 PEFT 适配器目录或 adapter_model.safetensors 运行全层谱分析
+python nvidia-nemotron-reasoning/examples/analyze_real_adapter.py path/to/adapter_dir
 ```
+
+需要 80 GB GPU 推理的 7 类题型分层错误诊断与未合并 `64 → 32` 端到端掉点评测当前暂缓，详见 [后续实验规划](../docs/FUTURE_EXPERIMENTS.md)。
 
 ---
 

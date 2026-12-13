@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 385" width="900" height="385" role="img" aria-labelledby="title description">
+<title id="title">Real 30B Hybrid MoE LoRA: Effective Rank by Module Group</title>
+<desc id="description">Effective rank and rank-8 truncation error across all 6,005 LoRA pairs of kienngx's public Nemotron-3-Nano-30B adapter.</desc>
+<rect width="900" height="385" rx="14" fill="#f4f8fa"/>
+<g font-family="Arial, Helvetica, sans-serif">
+<text x="32" y="40" fill="#163447" font-size="24" font-weight="700" text-anchor="start">Real 30B Hybrid MoE LoRA: Effective Rank by Module Group</text>
+<text x="32" y="74" fill="#4b6470" font-size="15" font-weight="400" text-anchor="start">Architecture group (pairs)</text>
+<text x="298" y="74" fill="#4b6470" font-size="15" font-weight="400" text-anchor="start">Mean effective rank (out of 32)</text>
+<text x="628" y="74" fill="#4b6470" font-size="15" font-weight="400" text-anchor="start">k95</text>
+<text x="698" y="74" fill="#4b6470" font-size="15" font-weight="400" text-anchor="start">r=8 L2</text>
+<text x="788" y="74" fill="#4b6470" font-size="15" font-weight="400" text-anchor="start">r=8 err</text>
+<text x="32" y="116" fill="#163447" font-size="16" font-weight="700" text-anchor="start">GQA Attention (24)</text>
+<rect x="298" y="98" width="255.00" height="24" fill="#dfe9ed" rx="3"/>
+<rect x="298" y="98" width="176.38" height="24" fill="#b85d19" rx="3"/>
+<text x="563" y="116" fill="#b85d19" font-size="16" font-weight="700" text-anchor="start">22.1</text>
+<text x="628" y="116" fill="#163447" font-size="16" font-weight="400" text-anchor="start">16.2</text>
+<text x="698" y="116" fill="#04776c" font-size="16" font-weight="700" text-anchor="start">85.2%</text>
+<text x="788" y="116" fill="#355bb0" font-size="16" font-weight="700" text-anchor="start">0.369</text>
+<text x="32" y="166" fill="#163447" font-size="16" font-weight="700" text-anchor="start">Mamba-2 SSM (46)</text>
+<rect x="298" y="148" width="255.00" height="24" fill="#dfe9ed" rx="3"/>
+<rect x="298" y="148" width="171.38" height="24" fill="#b85d19" rx="3"/>
+<text x="563" y="166" fill="#b85d19" font-size="16" font-weight="700" text-anchor="start">21.5</text>
+<text x="628" y="166" fill="#163447" font-size="16" font-weight="400" text-anchor="start">16.5</text>
+<text x="698" y="166" fill="#04776c" font-size="16" font-weight="700" text-anchor="start">88.7%</text>
+<text x="788" y="166" fill="#355bb0" font-size="16" font-weight="700" text-anchor="start">0.332</text>
+<text x="32" y="216" fill="#163447" font-size="16" font-weight="700" text-anchor="start">MoE Shared Expert (46)</text>
+<rect x="298" y="198" width="255.00" height="24" fill="#dfe9ed" rx="3"/>
+<rect x="298" y="198" width="168.89" height="24" fill="#b85d19" rx="3"/>
+<text x="563" y="216" fill="#b85d19" font-size="16" font-weight="700" text-anchor="start">21.2</text>
+<text x="628" y="216" fill="#163447" font-size="16" font-weight="400" text-anchor="start">16.2</text>
+<text x="698" y="216" fill="#04776c" font-size="16" font-weight="700" text-anchor="start">88.5%</text>
+<text x="788" y="216" fill="#355bb0" font-size="16" font-weight="700" text-anchor="start">0.333</text>
+<text x="32" y="266" fill="#163447" font-size="16" font-weight="700" text-anchor="start">MoE Routed Experts (5,888)</text>
+<rect x="298" y="248" width="255.00" height="24" fill="#dfe9ed" rx="3"/>
+<rect x="298" y="248" width="115.45" height="24" fill="#04776c" rx="3"/>
+<text x="563" y="266" fill="#04776c" font-size="16" font-weight="700" text-anchor="start">14.5</text>
+<text x="628" y="266" fill="#163447" font-size="16" font-weight="400" text-anchor="start">5.7</text>
+<text x="698" y="266" fill="#04776c" font-size="16" font-weight="700" text-anchor="start">96.1%</text>
+<text x="788" y="266" fill="#355bb0" font-size="16" font-weight="700" text-anchor="start">0.185</text>
+<text x="32" y="316" fill="#163447" font-size="16" font-weight="700" text-anchor="start">LM Head (1)</text>
+<rect x="298" y="298" width="255.00" height="24" fill="#dfe9ed" rx="3"/>
+<rect x="298" y="298" width="29.47" height="24" fill="#355bb0" rx="3"/>
+<text x="563" y="316" fill="#355bb0" font-size="16" font-weight="700" text-anchor="start">3.7</text>
+<text x="628" y="316" fill="#163447" font-size="16" font-weight="400" text-anchor="start">1.0</text>
+<text x="698" y="316" fill="#04776c" font-size="16" font-weight="700" text-anchor="start">99.9%</text>
+<text x="788" y="316" fill="#355bb0" font-size="16" font-weight="700" text-anchor="start">0.028</text>
+<text x="32" y="364" fill="#4b6470" font-size="14" font-weight="400" text-anchor="start">Real weights: kienngx/tinker-adapter/1 (3.31 GiB, 6,005 FP32 LoRA pairs, r=32)  /  Thin-QR + SVD on CPU</text>
+</g>
+</svg>
