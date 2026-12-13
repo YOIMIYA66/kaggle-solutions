@@ -13,3 +13,7 @@ submission.zip
 *.log
 .DS_Store
 Thumbs.db
+.ruff_cache/
+.cache/
+candidates*.jsonl
+*.safetensors

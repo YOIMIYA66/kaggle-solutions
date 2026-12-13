@@ -10,6 +10,7 @@ import unittest
 import zipfile
 
 import numpy as np
+from safetensors.numpy import save
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "src"))
 
@@ -67,7 +68,9 @@ class TestQRSVDRankCompress(unittest.TestCase):
 
         dense_stacked = np.vstack([b_gate @ a_gate, b_x @ a_x])
         approx = report.lora_b.astype(np.float64) @ report.lora_a.astype(np.float64)
-        rel_err = np.linalg.norm(dense_stacked - approx, "fro") / np.linalg.norm(dense_stacked, "fro")
+        rel_err = np.linalg.norm(dense_stacked - approx, "fro") / np.linalg.norm(
+            dense_stacked, "fro"
+        )
         self.assertAlmostEqual(rel_err, report.relative_frobenius_error, places=4)
 
     def test_lossless_when_combined_rank_within_budget(self) -> None:
@@ -118,7 +121,19 @@ class TestSubmissionValidator(unittest.TestCase):
             }
             with zipfile.ZipFile(zpath, "w") as zf:
                 zf.writestr("adapter_config.json", json.dumps(cfg))
-                zf.writestr("adapter_model.safetensors", b"mock-weights")
+                zf.writestr(
+                    "adapter_model.safetensors",
+                    save(
+                        {
+                            "base_model.model.in_proj.lora_A.weight": np.ones(
+                                (32, 48), np.float32
+                            ),
+                            "base_model.model.in_proj.lora_B.weight": np.ones(
+                                (64, 32), np.float32
+                            ),
+                        }
+                    ),
+                )
 
             ok, errs, summary = validate_submission_zip(zpath, max_rank=32)
             self.assertTrue(ok)
