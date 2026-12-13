@@ -7,7 +7,7 @@
 > **Backbone**: `nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-BF16`（Hybrid Mamba-2 SSM + GQA Transformer + 128-Expert MoE，30B 总参 / ~3B 激活）  
 > **Quick Links**: [压缩与预检源码](src/qr_svd_rank_compress.py) · [Rank 8/16/32 实验脚本](examples/rank_sweep.py) · [CPU 参考 Notebook](notebooks/nemotron-lora-sft-and-verify.ipynb) · [单元测试](tests/test_qr_svd_rank_compress.py)
 
-> **透明归属声明（Transparent Attribution）**：受限于单卡训练时长预算（在单卡 RTX Pro 6000 上跑完 ~7,830 条 8192 长上下文 CoT 需近 7 小时/epoch），本人在围绕官方 `0.53` Starter 开展微调配置试验、Blackwell 算子排障与适配器校验后，**最终线上提交对比验证并采用了社区公开的高分 `r≤32` 适配器**（[`kienngx/nemotron-nano-30b-trained/triton/tinker-adapter/1`](https://www.kaggle.com/competitions/nvidia-nemotron-model-reasoning-challenge/models) · [作者公开训练 Notebook](https://www.kaggle.com/code/kienngx/nvidia-nemotron-training-copy-run-instantly)）。本仓库聚焦于**可独立验证的 Thin-QR + SVD 低秩压缩算法、真实 `safetensors` 提交包预检工程、Hybrid MoE 关键技术机理与金牌符号求解器复盘**。
+> **权重来源与范围**：受限于单卡训练时长预算（在单卡 RTX Pro 6000 上跑完 ~7,830 条 8192 长上下文 CoT 需近 7 小时/epoch），本人在围绕官方 `0.53` Starter 开展微调配置试验、Blackwell 算子排障与适配器校验后，**最终线上提交对比验证并采用了社区公开的高分 `r≤32` 适配器**（[`kienngx/nemotron-nano-30b-trained/triton/tinker-adapter/1`](https://www.kaggle.com/competitions/nvidia-nemotron-model-reasoning-challenge/models) · [作者公开训练 Notebook](https://www.kaggle.com/code/kienngx/nvidia-nemotron-training-copy-run-instantly)）。本仓库聚焦于**可独立验证的 Thin-QR + SVD 低秩压缩算法、真实 `safetensors` 提交包预检工程、Hybrid MoE 关键技术机理与金牌符号求解器复盘**。
 
 ---
 
@@ -80,7 +80,7 @@ python nvidia-nemotron-reasoning/src/qr_svd_rank_compress.py submission.zip
 
 - **内存友好**：将权重流式解压至临时目录后，仅用 `safetensors.safe_open(...).get_slice(name).get_shape()` 读取头部元数据，无需将数百 MB 的 LoRA 权重全部加载进内存。
 - **原子打包**：`pack_and_verify_adapter()` 仅打包两份必需文件，先在临时文件验证通过后再 `os.replace` 覆盖目标 ZIP，失败时保留旧文件完好。
-- **诚实边界**：该预检器面向标准二维线性 PEFT LoRA（`.safetensors`），**不加载 30B 基座模型、不校验非秩维度与基座层尺寸是否匹配，也不替代实际 vLLM 推理测试**。
+- **校验范围**：该预检器面向标准二维线性 PEFT LoRA（`.safetensors`），**不加载 30B 基座模型、不校验非秩维度与基座层尺寸是否匹配，也不替代实际 PEFT/vLLM 加载与推理测试**。
 
 ---
 
@@ -103,9 +103,9 @@ flowchart LR
 2. **9 模块混合 LoRA 目标层分工**  
    参考配置（见 [Notebook](notebooks/nemotron-lora-sft-and-verify.ipynb)）将 `r=32, lora_alpha=32, dropout=0` 覆盖到四类子结构：**GQA Attention**（`q/k/v/o_proj` 负责跨示例模式对齐）、**Mamba-2 SSM**（`in/out_proj` 负责线性复杂度长程推演）、**128 专家 MoE MLP**（per-expert `up/down_proj` 负责 7 类题型特化路由）与 **`lm_head`**（校准 `<think>` 与 `\boxed{answer}` 边界分布）。实际落地需按训练框架暴露的模块名与融合布局逐一核对。
 3. **过程监督与 8192 / 7680 Token 预算**  
-   纯答案 SFT 迫使 ~3B 激活参数模型“一步心算”多步密码与算谜；未过滤 LLM 蒸馏 CoT 又容易混入“中间推演错误但蒙对答案”的脏轨迹。按题型分层筛选校验过的推理链，并匹配评测端 `max_model_len=8192` / `max_tokens=7680` 的长上下文预算，可减少 `cryptarithm` 回溯与 `bit_manipulation` 在收尾 `\boxed{answer}` 前被截断（截断即 0 分）。
+   纯答案 SFT 迫使 ~3B 激活参数模型“一步心算”多步密码与算谜；未过滤 LLM 蒸馏 CoT 又容易混入“中间推演错误但蒙对答案”的脏轨迹。按题型分层筛选校验过的推理链，并匹配评测端 `max_model_len=8192` / `max_tokens=7680` 的长上下文预算，可减少 `cryptarithm` 回溯与 `bit_manipulation` 在收尾 `\boxed{answer}` 前被截断，降低最终答案缺失或回退提取失误的失分风险。
 4. **Blackwell / RTX Pro 6000 算子避坑与自我修正**  
-   单卡微调 30B Hybrid MoE 时遭遇了 Mamba-2 `fast_path` 与 Triton `ptxas-blackwell` 兼容问题。需要诚实指出：我在初始提交历史（[`ea61036`](https://github.com/YOIMIYA66/kaggle-solutions/blob/ea610368f56cb91faa9a11dd6802c4fae85de176/nvidia-nemotron-reasoning/notebooks/nemotron-lora-sft-and-verify.ipynb)）中写过的纯 PyTorch `rmsnorm_fn` 回退代码虽然接收了 `group_size` 参数，但计算时未按组划分，因此**不能当作与原生分组 RMSNorm 数值等价的通用替代**。新版参考 Notebook 已移除自动全局算子 monkey-patch，任何算子回退都必须先在同输入上核对分组、门控顺序与最大数值误差。
+   单卡微调 30B Hybrid MoE 时遭遇了 Mamba-2 `fast_path` 与 Triton `ptxas-blackwell` 兼容问题。初始提交历史（[`ea61036`](https://github.com/YOIMIYA66/kaggle-solutions/blob/ea610368f56cb91faa9a11dd6802c4fae85de176/nvidia-nemotron-reasoning/notebooks/nemotron-lora-sft-and-verify.ipynb)）中的纯 PyTorch `rmsnorm_fn` 回退代码虽然接收了 `group_size` 参数，但计算时未按组划分，因此**不能当作与原生分组 RMSNorm 数值等价的通用替代**。新版参考 Notebook 已移除自动全局算子 monkey-patch，任何算子回退都必须先在同输入上核对分组、门控顺序与最大数值误差。
 
 ### What Didn't Work & What I Got Wrong
 
@@ -135,7 +135,7 @@ python -m unittest discover -s nvidia-nemotron-reasoning/tests -v
 
 1. **确定性 Python 符号求解器合成规范轨迹**：针对 7 类题型编写仅读题面输入示例的纯 Python 符号求解器（严禁偷看答案反推），批量生成算术严密、格式统一的推理轨迹，大幅降低自由采样蒸馏 CoT 的“错过程蒙对答案”噪声。*工程注意点*：求解器本身也可能在多解示例中选错规则，训练前须对所有给定示例做回放校验并单列歧义题。
 2. **记忆与计算显式分工（Memorization–Computation Split）**：3B 激活模型既不能靠自回归盲目穷举，也不能靠死记硬背泛化。金牌方案将**静态结构先验**压缩成签名目录在训练期记忆，把**动态变量约束检验**留给推理期按顺序 DFS 回溯执行（如 3rd 的分阶段训练与 2nd 将题面合成与轨迹生成解耦以便排错）。
-3. **Token 经济性表征工程（HEX Bitstring Compression）**：位运算长二进制中间态极易撞上 `7,680` 生成上限；改用十六进制或紧凑混合表示可在不损失推导严密性的前提下大幅压缩长度、消除截断 0 分。
+3. **Token 经济性表征工程（HEX Bitstring Compression）**：位运算长二进制中间态容易撞上 `7,680` 生成上限；改用十六进制或紧凑混合表示可在不损失推导严密性的前提下大幅压缩推理长度，降低输出截断导致的答案缺失与回退提取失误风险。
 4. **Prompt-Masked SFT**：仅在推理链与 `\boxed{answer}` 补全段计算交叉熵损失，不把稀缺的 `rank=32` LoRA 容量浪费在拟合输入题面上。
 
 ### If I Had Another 48 Hours

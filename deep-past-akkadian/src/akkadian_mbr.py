@@ -13,6 +13,7 @@ import re
 from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
+from fractions import Fraction
 from statistics import median
 
 # ---------------------------------------------------------------------------
@@ -186,26 +187,18 @@ _COMMODITY_REPL = {
     "textiles": "kutānum textiles",
 }
 
-# FIX-2: 1 shekel = 180 grains => 5/12 shekel = 4/12 + 1/12 = ⅓ shekel 15 grains
-_SHEKEL_REPLS = [
-    (
-        re.compile(r"(?<![\w/.])5\s+11\s*/\s*12\s+shekels?\b", re.I),
-        "6 shekels less 15 grains",
-    ),
-    (re.compile(r"(?<![\w/.])5\s*/\s*12\s+shekels?\b", re.I), "⅓ shekel 15 grains"),
-    (re.compile(r"(?<![\w/.])7\s*/\s*12\s+shekels?\b", re.I), "½ shekel 15 grains"),
-    # A bare 1/12 may refer to a different unit (e.g., mina). Convert only explicit shekels.
-    (
-        re.compile(r"(?<![\w/.])1\s*/\s*12\s*(?:\(shekels?\)|\bshekels?\b)", re.I),
-        "15 grains",
-    ),
-]
+# FIX-2: 1 shekel = 180 grains => 1/12 = 15 grains, 5/12 = ⅓ + 15 grains, 7/12 = ½ + 15 grains
+_SHEKEL_TWELFTHS_RE = re.compile(
+    r"(?<![\w/.])(?:(?P<whole>\d+)\s+)?(?P<num>11|7|5|1)\s*/\s*12\s*"
+    r"(?:(?P<paren>\(shekels?\))|\bshekels?\b)",
+    re.I,
+)
 
 # FIX-4: remove lexical slash-alternatives while strictly preserving numeric fractions
 _SLASH_ALT_RE = re.compile(r"(?<![0-9/])\s+/\s+(?![0-9])\S+")
 _STRAY_MARKS_RE = re.compile(r"<<[^>]*>>|<(?!gap\b)[^>]*>")
 _EXTRA_STRAY_RE = re.compile(r"(?<!\w)(?:\.\.+|xx+)(?!\w)")
-_MULTI_GAP_RE = re.compile(r"(?:<gap>\s*){2,}")
+_MULTI_GAP_RE = re.compile(r"<gap>(?:\s*<gap>)+")
 _GAP_PRE_SPACE_RE = re.compile(r"(?<=[\w.,:;!?)])(?=<gap>)")
 _GAP_POST_SPACE_RE = re.compile(r"(?<=<gap>)(?=[\w(])")
 _HACEK_TRANS = str.maketrans({"ḫ": "h", "Ḫ": "H"})
@@ -213,6 +206,38 @@ _HACEK_TRANS = str.maketrans({"ḫ": "h", "Ḫ": "H"})
 
 def _commodity_repl(match: re.Match) -> str:
     return _COMMODITY_REPL[match.group(1)]
+
+
+def _format_shekel_twelfths(match: re.Match) -> str:
+    whole_raw = match.group("whole")
+    whole = int(whole_raw) if whole_raw is not None else None
+    frac = Fraction(int(match.group("num")), 12)
+    paren = match.group("paren") is not None
+
+    if whole == 0 or (paren and frac != Fraction(1, 12)):
+        return match.group(0)
+
+    if frac == Fraction(11, 12):
+        # Known competition rule applies only to "5 11/12 shekels"; preserve other 11/12 forms.
+        return "6 shekels less 15 grains" if whole == 5 else match.group(0)
+
+    if frac == Fraction(1, 12):
+        if whole is None:
+            return "15 grains"
+        unit = "shekel" if whole == 1 else "shekels"
+        return f"{whole} {unit} 15 grains"
+
+    if frac == Fraction(5, 12):
+        if whole is None:
+            return "⅓ shekel 15 grains"
+        return f"{whole} ⅓ shekels 15 grains"
+
+    if frac == Fraction(7, 12):
+        if whole is None:
+            return "½ shekel 15 grains"
+        return f"{whole} ½ shekels 15 grains"
+
+    return match.group(0)
 
 
 def _month_repl(match: re.Match) -> str:
@@ -239,8 +264,7 @@ class OldAssyrianPostprocessor:
         s = _GAP_UNIFIED_RE.sub("<gap>", s)
         s = _PN_RE.sub("<gap>", s)
         s = _COMMODITY_RE.sub(_commodity_repl, s)
-        for pat, repl in _SHEKEL_REPLS:
-            s = pat.sub(repl, s)
+        s = _SHEKEL_TWELFTHS_RE.sub(_format_shekel_twelfths, s)
         s = _normalize_decimals(s)
         s = _SOFT_GRAM_RE.sub(" ", s)
         s = _BARE_GRAM_RE.sub(" ", s)

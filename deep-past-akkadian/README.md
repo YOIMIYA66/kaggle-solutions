@@ -7,7 +7,7 @@
 > **Official Metric**: Corpus-level geometric mean $\text{Score} = \sqrt{\text{BLEU} \times \text{chrF++}}$  
 > **Quick Links**: [v6.3 赛时存档](notebooks/dual-byt5-geometric-mbr-v6.3.ipynb) · [v6.4 赛后修订版](notebooks/dual-byt5-replay-v6.4.ipynb) · [核心源码](src/akkadian_mbr.py) · [离线回放脚本](examples/replay.py)
 
-> **透明归属声明（Transparent Attribution）**：受限于训练算力与赛程，本方案底层两个 `ByT5-Base`（~582M）权重复用自社区公开检查点——**Model A** [`assiaben/final-byt5/byt5-akkadian-optimized-34x`](https://www.kaggle.com/datasets/assiaben/final-byt5) 与 **Model B** [`mattiaangeli/byt5-akkadian-mbr-v2`](https://www.kaggle.com/models/mattiaangeli/byt5-akkadian-mbr-v2)。本人工作聚焦于 `v3 → v6.3` 双模型推理集成、T4 9h 算力治理、离线依赖排障与 7 组领域后处理修复；下文的零分回退实验、数字/月份边界修复、单元测试与 `v6.4` 候选缓存流水线均为**赛后验证与修订**（未重新提交线上榜单）。
+> **权重来源与范围**：受限于训练算力与赛程，本方案底层两个 `ByT5-Base`（~582M）权重复用自社区公开检查点——**Model A** [`assiaben/final-byt5/byt5-akkadian-optimized-34x`](https://www.kaggle.com/datasets/assiaben/final-byt5) 与 **Model B** [`mattiaangeli/byt5-akkadian-mbr-v2`](https://www.kaggle.com/models/mattiaangeli/byt5-akkadian-mbr-v2)。本人工作聚焦于 `v3 → v6.3` 双模型推理集成、T4 9h 算力治理、离线依赖排障与 7 组领域后处理修复；下文的零分回退实验、数字/月份边界修复、单元测试与 `v6.4` 候选缓存流水线均为**赛后验证与修订**（未重新提交线上榜单）。
 
 ---
 
@@ -21,14 +21,16 @@
 
 ```mermaid
 flowchart LR
-    A["Old Assyrian Transliteration"] --> B["OptimizedPreprocessor<br/>diacritics / determinatives / fractions / &lt;gap&gt;"]
-    B --> C1["Phase 1: Model A (ByT5-Base)<br/>beam=4 + 5 temps × 2 = 14 cands<br/>Sequential GPU · Bucket Batching"]
-    C1 --> U1["Unload GPU (~15.6 GB VRAM)"]
-    U1 --> C2["Phase 2: Model B (ByT5-Base)<br/>beam=4 + 5 temps × 2 = 14 cands<br/>Sequential GPU · Bucket Batching"]
-    C2 --> D["Phase 3: OldAssyrianPostprocessor<br/>FIX-1~7 domain normalization<br/>(28 candidates / sample)"]
-    D --> E["Phase 4: GeometricMBRSelector<br/>Dedup → Length Filter [med/3, 3×med]<br/>Pairwise Sentence Utility Consensus"]
+    A["Akkadian Transliteration"] --> B["Preprocessing<br/>diacritics · fractions · &lt;gap&gt;"]
+    B --> C1["ByT5 Model A<br/>beam=4 + 5 temps × 2"]
+    B --> C2["ByT5 Model B<br/>beam=4 + 5 temps × 2"]
+    C1 --> D["28 Candidates<br/>FIX-1~7 Postprocessing"]
+    C2 --> D
+    D --> E["Geometric MBR<br/>Dedup · Length Filter"]
     E --> F["submission.csv"]
 ```
+
+> 注：图中 Model A / Model B 分支表示候选来源；实际在单卡 T4（15.6 GB VRAM）上为串行加载与卸载，避免显存 OOM。
 
 ---
 
@@ -76,7 +78,7 @@ $$
 | 迭代维度 | 早期基线 (`v3`, `2026-03-10`) | 中间试错 (`v6.2`) | 最终提交 (`v6.3`, `2026-03-20`) | 工程判断与事后审视 |
 | :--- | :--- | :--- | :--- | :--- |
 | **MBR 效用函数** | 线性加权（`0.55·chrF + 0.25·BLEU + 0.20·Jaccard + length`） | 改为几何均值 + 零分回退（`w=0.0`） | 沿用 `w=0.0` 分段效用 + `[med/3, 3×med]` 长度过滤 | 线性组合难以归因且与几何均值错位；赛后明确需把 `strict` 与 `v6.3` 回退拆分对照。 |
-| **Beam 数量选择** | `beam=4` + `diverse_beam=4` | 试探 `beam=5`（赛时笔记记为 `35.7`） | 回退 `beam=4`（`num_beams=8`，短句自适应降至 `4`） | **诚实标注**：赛时笔记里 `35.9`（`beam=4`）与 `35.7`（`beam=5`）同时存在 MBR 配置差异，不能仅凭这两次提交把 `0.2` 波动单因子归因于第 5 条 beam，需通过 `v6.4` 候选缓存做隔离复验。 |
+| **Beam 数量选择** | `beam=4` + `diverse_beam=4` | 试探 `beam=5`（赛时笔记记为 `35.7`） | 回退 `beam=4`（`num_beams=8`，短句自适应降至 `4`） | 赛时笔记里 `35.9`（`beam=4`）与 `35.7`（`beam=5`）同时存在 MBR 配置差异，不能仅凭这两次提交把 `0.2` 波动单因子归因于第 5 条 beam，需通过 `v6.4` 候选缓存做隔离复验。 |
 | **候选池配方** | `diverse_beam=4` + 4 温度 × 3 | 关闭 `diverse_beam` 与 `contrastive_search` | **`beam=4` + 5 温度 `[0.50, 0.65, 0.80, 1.00, 1.20]` × 2（`top_p=0.92`）→ 14/模型 = 28 条** | 相比 20 条基线，**原始候选数增加 40%**；但真正的多样性增量需统计去重后剩余条数及候选间平均相似度。 |
 | **T4 9h 预算治理** | 容易逼近或触发 9h 超时 | 实测每样本 4 次调用约 `16s` | 6 次 `generate()`/批/模型 + 6 桶分组 + 双模型串行加载/卸载释放显存 | 日志里的 `~5.3h` 来自 `6 × 4s × 400 × 2 / 3600` 的**调用次数估算**（未计入模型加载、批长分布与后处理）；且 `v6.3` 每 200 行写盘仅覆盖最后 MBR 阶段，无法断点续跑 GPU 生成。 |
 | **离线环境排障** | 自建 `sacrebleu-wheels`（`2.6.0`） | 自建 `optimum-wheels`（`2.1.0`）+ 热修 `contrastive-search` | 保留 `sacrebleu` 离线包；`BetterTransformer` 在新栈下优雅回退原生 SDPA | 排查 `contrastive-search` 时手写热补丁修复了 `transformers 5.2` 下的 `cur_length → cur_len` typo；确认超时后关闭该路径，`v6.4` 已清理未使用补丁。 |
@@ -103,7 +105,7 @@ $$
 | **FIX-6** | 变音字符对齐 | `ḫ → h`、`Ḫ → H` 统一口径 | 仅转换约定映射，不误改其他拉丁附加符 |
 | **FIX-7** | 字节级复读折叠与月份规范 | 折叠连续 1–4 词复读片段；`Month I–XII` → `Month 1–12` | `Month X` 必须先于 `<gap>` 规则执行，同时保留独立 `x → <gap>` |
 
-### 赛后代码审计修复的 6 类真实边界 Bug
+### 赛后代码审计修复的边界 Bug
 
 在独立模块 [`src/akkadian_mbr.py`](src/akkadian_mbr.py) 与赛后 [`v6.4`](notebooks/dual-byt5-replay-v6.4.ipynb) 中，通过构造反向边界用例定位并修复了 `v6.3` 中的以下缺陷（均为人工边界用例，不据此推算赛时榜单损益）：
 
@@ -114,9 +116,10 @@ $$
 | `11/12 shekel` | `115 grains` | `11/12 shekel` | 缺少左边界，把 `11/12` 后半段当作 `1/12` |
 | `1/12 mina` | `15 grainsmina` | `1/12 mina` | 旧正则中单位 `shekel` 可选且吞掉空格 |
 | `1/12 shekels` | `15 grainss` | `15 grains` | 旧正则未匹配复数 `s` 后缀 |
+| `2 1/12 shekels` | `2 15 grains` | `2 shekels 15 grains` | 串行正则未统一解析带整数混合分数（现已改用单一正则 + `fractions.Fraction` 格式化） |
 | `Month X` | `Month <gap>` | `Month 10` | 大小写不敏感的独立 `x` 残缺规则先于罗马月份规则执行 |
 
-此外，我们将 `<gap>` 哨兵恢复改为按字符边界按需补空格，彻底解决了 `"Thus speaks PN"` 闭引号前残留空格以及 `He said PN "hello"` 误删开引号前空格的边界问题。**核心工程收获：每写一条“应该替换”的正则测试，必须成对配一条“邻近形态必须保留”的负例测试。**
+此外，我们将 `<gap>` 哨兵恢复改为按字符边界按需补空格，并将连续折叠正则收敛为 `<gap>(?:\s*<gap>)+`（避免吞掉末尾 `<gap>` 后的空格），修复了 `"Thus speaks PN"`、`"PN speaks"` 以及 `He said PN PN "hello"` 在引号前后的空格异常。实践表明，每写一条“应该替换”的正则测试，都应成对配一条“邻近形态必须保留”的负例测试。
 
 ---
 

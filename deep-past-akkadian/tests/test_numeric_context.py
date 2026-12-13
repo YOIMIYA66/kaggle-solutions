@@ -34,6 +34,8 @@ class TestNumericContext(unittest.TestCase):
     def test_preserve_unknown_fractions_and_units(self) -> None:
         for raw in (
             "11/12 shekel",
+            "2 11/12 shekels",
+            "0 1/12 shekels",
             "15/12 shekels",
             "1/120 shekel",
             "1/12 mina",
@@ -43,10 +45,23 @@ class TestNumericContext(unittest.TestCase):
             with self.subTest(raw=raw):
                 self.assertEqual(self.post(raw), raw)
 
-    def test_explicit_shekel(self) -> None:
-        for raw in ("1/12 shekels", "1 / 12 (shekel)", "1/12 shekel", "1/12 (shekels)"):
+    def test_explicit_and_mixed_shekels(self) -> None:
+        cases = [
+            ("1/12 shekels", "15 grains"),
+            ("1 / 12 (shekel)", "15 grains"),
+            ("1/12 shekel", "15 grains"),
+            ("1/12 (shekels)", "15 grains"),
+            ("1 1/12 shekels", "1 shekel 15 grains"),
+            ("1 1/12 shekel", "1 shekel 15 grains"),
+            ("2 1/12 shekels", "2 shekels 15 grains"),
+            ("10 1/12 shekels", "10 shekels 15 grains"),
+            ("2 5/12 shekels", "2 ⅓ shekels 15 grains"),
+            ("2 7/12 shekels", "2 ½ shekels 15 grains"),
+            ("5 11/12 shekels", "6 shekels less 15 grains"),
+        ]
+        for raw, expected in cases:
             with self.subTest(raw=raw):
-                self.assertEqual(self.post(raw), "15 grains")
+                self.assertEqual(self.post(raw), expected)
 
     def test_roman_months_and_gap(self) -> None:
         for i, month in enumerate("I II III IV V VI VII VIII IX X XI XII".split(), 1):
