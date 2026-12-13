@@ -290,6 +290,55 @@ def _check_pairs(
     )
 
 
+def _inspect_safetensors_shapes(
+    weights_path: str | pathlib.Path,
+) -> dict[str, list[int]]:
+    from safetensors import safe_open
+
+    with safe_open(str(weights_path), framework="np") as weights:
+        return {
+            name: weights.get_slice(name).get_shape() for name in weights.keys()
+        }
+
+
+def validate_adapter_dir(
+    adapter_dir: str | pathlib.Path, max_rank: int = 32
+) -> tuple[bool, list[str], dict[str, object]]:
+    """Preflight an unpacked PEFT adapter directory without copying weights."""
+    from safetensors import SafetensorError
+
+    root = pathlib.Path(adapter_dir)
+    cfg_path = root / "adapter_config.json"
+    weights_path = root / "adapter_model.safetensors"
+    summary: dict[str, object] = {}
+    errors: list[str] = []
+    for file_path in (cfg_path, weights_path):
+        if not file_path.is_file():
+            errors.append(f"Missing required file: {file_path.name}")
+    if errors:
+        return False, errors, summary
+    try:
+        cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+        errors.extend(validate_peft_adapter_config(cfg, max_rank))
+        if errors:
+            return False, errors, summary
+        summary["adapter_config"] = cfg
+        shapes = _inspect_safetensors_shapes(weights_path)
+        issues, details = _check_pairs(shapes, cfg, max_rank)
+        errors.extend(issues)
+        summary.update(details)
+    except (
+        OSError,
+        UnicodeError,
+        ValueError,
+        SafetensorError,
+        RuntimeError,
+        re.error,
+    ) as err:
+        errors.append(f"Cannot validate adapter directory: {err}")
+    return not errors, errors, summary
+
+
 def validate_submission_zip(
     zip_path: str | pathlib.Path, max_rank: int = 32
 ) -> tuple[bool, list[str], dict[str, object]]:
@@ -299,7 +348,7 @@ def validate_submission_zip(
     header shapes via ``safe_open`` without allocating dense weights in RAM.
     Does not load the base model or verify non-rank base dimensions.
     """
-    from safetensors import SafetensorError, safe_open
+    from safetensors import SafetensorError
 
     summary: dict[str, object] = {}
     errors: list[str] = []
@@ -321,11 +370,7 @@ def validate_submission_zip(
                 dest = pathlib.Path(tmp) / "adapter_model.safetensors"
                 with zf.open(dest.name) as src, dest.open("wb") as dst:
                     shutil.copyfileobj(src, dst, 1024 * 1024)
-                with safe_open(str(dest), framework="np") as weights:
-                    shapes = {
-                        name: weights.get_slice(name).get_shape()
-                        for name in weights.keys()
-                    }
+                shapes = _inspect_safetensors_shapes(dest)
                 issues, details = _check_pairs(shapes, cfg, max_rank)
                 errors.extend(issues)
                 summary.update(details)
@@ -370,11 +415,12 @@ if __name__ == "__main__":
     import argparse
 
     parser = argparse.ArgumentParser(
-        description="Preflight a PEFT LoRA submission.zip on CPU without loading the base model."
+        description="Preflight a PEFT LoRA submission.zip or adapter directory on CPU without loading the base model."
     )
-    parser.add_argument("archive", type=pathlib.Path)
+    parser.add_argument("target", type=pathlib.Path)
     parser.add_argument("--max-rank", type=int, default=32)
     args = parser.parse_args()
-    ok, errors, summary = validate_submission_zip(args.archive, max_rank=args.max_rank)
+    validator = validate_adapter_dir if args.target.is_dir() else validate_submission_zip
+    ok, errors, summary = validator(args.target, max_rank=args.max_rank)
     print(json.dumps(dict(ok=ok, errors=errors, summary=summary), indent=2))
     raise SystemExit(0 if ok else 1)

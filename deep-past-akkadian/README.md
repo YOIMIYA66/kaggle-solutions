@@ -133,7 +133,9 @@ python deep-past-akkadian/examples/replay.py --details
 python -m unittest discover -s deep-past-akkadian/tests -v
 ```
 
-### 面向验证集的三组可控单因子消融（基于 `v6.4` 候选缓存）
+### 面向验证集的三组可控单因子消融（基于 `v6.4` 候选缓存 · 当前暂缓）
+
+> 当前复盘阶段不额外投入 GPU 重新跑批，此组实验已作为暂缓方向记录于 [后续实验规划](../docs/FUTURE_EXPERIMENTS.md)；下方保留可直接复用的验证协议与命令。
 
 为避免赛时混淆实验重演，[`src/inference.py`](src/inference.py) 与 [`dual-byt5-replay-v6.4.ipynb`](notebooks/dual-byt5-replay-v6.4.ipynb) 支持在允许保存输出的本地验证集（按文档 ID 分组切分，并注明公开权重是否可能见过样本）上一次性生成带来源标签（`model / kind / temperature / index`）的 `candidates.jsonl`，随后在纯 CPU 上完成零成本单因子回放：
 
