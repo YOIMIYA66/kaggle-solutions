@@ -1,0 +1,5 @@
+# CPU examples and tests (Python 3.11-3.13)
+# sacrebleu is pinned for exact reproducible sentence/corpus scores.
+numpy>=2.0,<3
+sacrebleu==2.6.0
+safetensors>=0.4

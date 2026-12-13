@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 320" width="900" height="320" role="img" aria-labelledby="title description">
+<title id="title">A zero-score fallback changes the selected unit</title>
+<desc id="description">Strict selects five shekels. The v6.3 fallback selects five minas.</desc>
+<rect width="900" height="320" rx="14" fill="#f4f8fa"/>
+<g font-family="Arial, Helvetica, sans-serif">
+<text x="32" y="40" fill="#163447" font-size="24" font-weight="700" text-anchor="start">A zero-score fallback changes the selected unit</text>
+<text x="32" y="69" fill="#4b6470" font-size="16" font-weight="400" text-anchor="start">Mean sentence utility   /   higher wins</text>
+<rect x="570" y="57" width="15.00" height="12" fill="#355bb0" rx="3"/>
+<text x="592" y="69" fill="#355bb0" font-size="16" font-weight="700" text-anchor="start">Strict</text>
+<text x="32" y="121" fill="#163447" font-size="19" font-weight="700" text-anchor="start">five minas</text>
+<rect x="201" y="96" width="353.36" height="15" fill="#355bb0" rx="3"/>
+<text x="564.3596" y="110" fill="#355bb0" font-size="16" font-weight="400" text-anchor="start">16.06</text>
+<text x="32" y="186" fill="#163447" font-size="19" font-weight="700" text-anchor="start">five shekels</text>
+<rect x="201" y="161" width="370.90" height="15" fill="#355bb0" rx="3"/>
+<text x="581.9002" y="175" fill="#355bb0" font-size="16" font-weight="700" text-anchor="start">16.86  WIN</text>
+<text x="32" y="251" fill="#163447" font-size="19" font-weight="700" text-anchor="start">one mina</text>
+<rect x="201" y="226" width="0.00" height="15" fill="#355bb0" rx="3"/>
+<text x="211.0" y="240" fill="#355bb0" font-size="16" font-weight="400" text-anchor="start">0.00</text>
+<rect x="696" y="57" width="15.00" height="12" fill="#04776c" rx="3"/>
+<text x="718" y="69" fill="#04776c" font-size="16" font-weight="700" text-anchor="start">v6.3 fallback</text>
+<rect x="201" y="120" width="532.68" height="15" fill="#04776c" rx="3"/>
+<text x="743.6772" y="134" fill="#04776c" font-size="16" font-weight="700" text-anchor="start">24.21  WIN</text>
+<rect x="201" y="185" width="388.53" height="15" fill="#04776c" rx="3"/>
+<text x="599.5288" y="199" fill="#04776c" font-size="16" font-weight="400" text-anchor="start">17.66</text>
+<rect x="201" y="250" width="160.51" height="15" fill="#04776c" rx="3"/>
+<text x="371.5054" y="264" fill="#04776c" font-size="16" font-weight="400" text-anchor="start">7.30</text>
+<text x="32" y="301" fill="#4b6470" font-size="15" font-weight="400" text-anchor="start">SacreBLEU 2.6.0    /    3 synthetic hypotheses    /    6 directed pairs    /    no reference translation</text>
+</g>
+</svg>

@@ -1,20 +1,24 @@
-"""Thin-QR + SVD rank-r LoRA compression and Kaggle submission.zip validator
+"""Thin-QR + SVD rank-r LoRA compression and Kaggle submission.zip preflight validator
 for NVIDIA Nemotron Model Reasoning Challenge (strict rank <= 32).
 
 Given a sum or vertical block-stack of LoRA adapters (e.g., fused Mamba-2
 ``in_proj = [gate_proj; x_proj]`` where each branch has rank 32, yielding
-combined rank 64), computes the exact Eckart-Young-Mirsky optimal Frobenius
-rank-r approximation in O((d_out + d_in) * r^2) time without ever materializing
+combined factor width 64), computes the exact Eckart-Young-Mirsky optimal Frobenius
+rank-r approximation in O((d_out + d_in) * R^2 + R^3) time without ever materializing
 the dense (d_out x d_in) matrix.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import pathlib
+import re
+import shutil
+import tempfile
 import zipfile
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Dict, List, Mapping, Sequence, Tuple
 
 import numpy as np
 
@@ -34,7 +38,7 @@ class CompressionReport:
 
 
 def compress_lora_sum_qr_svd(
-    factors: Sequence[Tuple[np.ndarray, np.ndarray]],
+    factors: Sequence[tuple[np.ndarray, np.ndarray]],
     target_rank: int = 32,
 ) -> CompressionReport:
     """Compress sum_k (B_k @ A_k) into a single (B', A') pair with rank <= target_rank.
@@ -50,24 +54,43 @@ def compress_lora_sum_qr_svd(
     """
     if not factors:
         raise ValueError("factors must contain at least one (B, A) pair")
-    if target_rank < 1:
+    if (
+        isinstance(target_rank, bool)
+        or not isinstance(target_rank, (int, np.integer))
+        or target_rank < 1
+    ):
         raise ValueError(f"target_rank must be >= 1, got {target_rank}")
 
-    d_out = factors[0][0].shape[0]
-    d_in = factors[0][1].shape[1]
-    b_list: List[np.ndarray] = []
-    a_list: List[np.ndarray] = []
+    first_b, first_a = (np.asarray(x) for x in factors[0])
+    if first_b.ndim != 2 or first_a.ndim != 2:
+        raise ValueError("factor 0 must be 2D matrices")
+    d_out, d_in = first_b.shape[0], first_a.shape[1]
+    b_list: list[np.ndarray] = []
+    a_list: list[np.ndarray] = []
 
     for idx, (b, a) in enumerate(factors):
+        if np.iscomplexobj(b) or np.iscomplexobj(a):
+            raise ValueError("expected real factors")
         b64 = np.asarray(b, dtype=np.float64)
         a64 = np.asarray(a, dtype=np.float64)
         if b64.ndim != 2 or a64.ndim != 2:
             raise ValueError(f"factor {idx} must be 2D matrices")
-        if b64.shape[0] != d_out or a64.shape[1] != d_in or b64.shape[1] != a64.shape[0]:
+        if (
+            b64.shape[0] != d_out
+            or a64.shape[1] != d_in
+            or b64.shape[1] != a64.shape[0]
+        ):
             raise ValueError(
                 f"factor {idx} shape mismatch: B={b64.shape}, A={a64.shape}, "
                 f"expected ({d_out}, r) and (r, {d_in})"
             )
+        if (
+            not b64.size
+            or not a64.size
+            or not np.isfinite(b64).all()
+            or not np.isfinite(a64).all()
+        ):
+            raise ValueError(f"factor {idx} must be nonempty and finite")
         b_list.append(b64)
         a_list.append(a64)
 
@@ -84,7 +107,7 @@ def compress_lora_sum_qr_svd(
     core = r_b @ r_a.T
     u, s, vt = np.linalg.svd(core, full_matrices=False)
 
-    k = min(target_rank, len(s))
+    k = min(int(target_rank), len(s))
     s_keep = s[:k]
     s_drop = s[k:]
     sqrt_s = np.sqrt(np.maximum(s_keep, 0.0))
@@ -101,7 +124,12 @@ def compress_lora_sum_qr_svd(
 
     energy_l1 = (l1_keep / l1_total) if l1_total > 0.0 else 1.0
     energy_l2 = (l2_keep / l2_total) if l2_total > 0.0 else 1.0
-    rel_frob = (float(np.sqrt(l2_drop)) / float(np.sqrt(l2_total))) if l2_total > 0.0 else 0.0
+    rel_frob = (
+        (float(np.sqrt(l2_drop)) / float(np.sqrt(l2_total))) if l2_total > 0.0 else 0.0
+    )
+
+    if any(np.max(np.abs(x)) > np.finfo(np.float32).max for x in (a_new, b_new)):
+        raise ValueError("balanced factors exceed float32 output range")
 
     return CompressionReport(
         lora_b=b_new.astype(np.float32),
@@ -128,13 +156,17 @@ def compress_fused_in_proj_qr_svd(
     ``ΔW_in_proj = [B_gate @ A_gate ; B_x @ A_x]`` and compresses its rank from
     ``r_gate + r_x`` (typically 64) down to ``target_rank`` (32).
     """
+    if any(np.ndim(x) != 2 or np.iscomplexobj(x) for x in (b_gate, a_gate, b_x, a_x)):
+        raise ValueError("expected four real 2D matrices")
     bg = np.asarray(b_gate, dtype=np.float64)
     ag = np.asarray(a_gate, dtype=np.float64)
     bx = np.asarray(b_x, dtype=np.float64)
     ax = np.asarray(a_x, dtype=np.float64)
 
     if ag.shape[1] != ax.shape[1]:
-        raise ValueError(f"input dim mismatch: gate d_in={ag.shape[1]} vs x d_in={ax.shape[1]}")
+        raise ValueError(
+            f"input dim mismatch: gate d_in={ag.shape[1]} vs x d_in={ax.shape[1]}"
+        )
 
     d_gate, r_gate = bg.shape
     d_x, r_x = bx.shape
@@ -149,69 +181,200 @@ def compress_fused_in_proj_qr_svd(
 
 
 def validate_peft_adapter_config(
-    config: Mapping[str, object],
-    max_rank: int = 32,
-) -> List[str]:
-    """Validate Hugging Face PEFT LoRA adapter_config.json against Kaggle rules.
-
-    Returns a list of error strings (empty list means valid).
-    """
-    errors: List[str] = []
+    config: Mapping[str, object], max_rank: int = 32
+) -> list[str]:
+    """Validate fields used by this two-dimensional PEFT LoRA preflight."""
+    if type(max_rank) is not int or max_rank < 1:
+        raise ValueError("max_rank must be a positive integer")
+    if not isinstance(config, Mapping):
+        return ["adapter_config.json must contain a JSON object"]
+    errors = []
     if config.get("peft_type") != "LORA":
-        errors.append(f"Expected peft_type='LORA', got {config.get('peft_type')!r}")
+        errors.append("Expected peft_type='LORA'")
 
-    r = config.get("r")
-    if not isinstance(r, int) or r < 1 or r > max_rank:
-        errors.append(f"Top-level rank r={r!r} violates 1 <= r <= {max_rank}")
+    def check_rank(name: str, value: object) -> None:
+        if type(value) is not int or not 1 <= value <= max_rank:
+            errors.append(f"{name}={value!r} violates 1 <= rank <= {max_rank}")
 
-    target_modules = config.get("target_modules")
-    if not target_modules or not isinstance(target_modules, (list, str)):
-        errors.append("target_modules must be a non-empty list or regex string")
-
-    rank_pattern = config.get("rank_pattern") or {}
-    if isinstance(rank_pattern, Mapping):
-        for mod_name, mod_r in rank_pattern.items():
-            if not isinstance(mod_r, int) or mod_r < 1 or mod_r > max_rank:
-                errors.append(
-                    f"rank_pattern[{mod_name!r}]={mod_r!r} violates 1 <= rank <= {max_rank}"
-                )
-    elif rank_pattern is not None:
-        errors.append("rank_pattern must be a mapping when provided")
-
+    check_rank("r", config.get("r"))
+    targets = config.get("target_modules")
+    if isinstance(targets, str) and targets.strip():
+        try:
+            re.compile(targets)
+        except re.error as err:
+            errors.append(f"Invalid target_modules regex: {err}")
+    elif (
+        not isinstance(targets, list)
+        or not targets
+        or not all(isinstance(x, str) and x.strip() for x in targets)
+    ):
+        errors.append(
+            "target_modules must be a non-empty list of names or regex string"
+        )
+    raw_pattern = config.get("rank_pattern")
+    pattern = {} if raw_pattern is None else raw_pattern
+    if not isinstance(pattern, Mapping):
+        errors.append("rank_pattern must be a mapping")
+    else:
+        for name, r in pattern.items():
+            check_rank(f"rank_pattern[{name!r}]", r)
+            if not isinstance(name, str) or not name.strip():
+                errors.append("rank_pattern keys must be nonempty strings")
+                continue
+            try:
+                re.compile(name)
+            except re.error as err:
+                errors.append(f"Invalid rank_pattern {name!r}: {err}")
     return errors
 
 
+def _layer_variants(name: str) -> tuple[str, ...]:
+    stripped = name.removeprefix("base_model.model.")
+    return (name,) if stripped == name else (name, stripped)
+
+
+def _matches(name: str, targets: object) -> bool:
+    variants = _layer_variants(name)
+    if isinstance(targets, str):
+        if targets == "all-linear":
+            return True
+        return any(bool(re.fullmatch(targets, v)) for v in variants)
+    return any(v == x or v.endswith("." + x) for v in variants for x in targets)
+
+
+def _check_pairs(
+    shapes: Mapping[str, Sequence[int]],
+    config: Mapping[str, object],
+    max_rank: int,
+) -> tuple[list[str], dict[str, object]]:
+    pairs: dict[tuple[str, str | None], dict[str, Sequence[int]]] = {}
+    errors: list[str] = []
+    for key, shape in shapes.items():
+        match = re.fullmatch(r"(.+)\.lora_([AB])(\.[^.]+)?\.weight", key)
+        if not match:
+            if ".lora_A." in key or ".lora_B." in key:
+                errors.append(f"Unexpected LoRA tensor key: {key}")
+            continue
+        layer, side, adapter = match.groups()
+        pairs.setdefault((layer, adapter), {})[side] = shape
+    if not pairs:
+        errors.append("No linear LoRA A/B tensors found")
+    ranks: set[int] = set()
+    rank_pattern = config.get("rank_pattern") or {}
+    for (layer, adapter), parts in pairs.items():
+        label = layer + (adapter or "")
+        if set(parts) != {"A", "B"}:
+            errors.append(f"{label}: missing A/B partner")
+            continue
+        a, b = parts["A"], parts["B"]
+        if len(a) != 2 or len(b) != 2 or min(*a, *b) <= 0:
+            errors.append(f"{label}: expected nonempty matrices, got A={a}, B={b}")
+            continue
+        if a[0] != b[1] or a[0] > max_rank:
+            errors.append(f"{label}: rank mismatch or over limit, A={a}, B={b}")
+            continue
+        ranks.add(a[0])
+        if not _matches(layer, config["target_modules"]):
+            errors.append(f"{label}: not in target_modules")
+        expected = config["r"]
+        variants = _layer_variants(layer)
+        for pattern, rank in rank_pattern.items():
+            regex = r"(?:.*\.)?(?:" + pattern + r")$"
+            if any(re.match(regex, v) for v in variants):
+                expected = rank
+                break
+        if a[0] != expected:
+            errors.append(f"{label}: actual rank {a[0]}, configured rank {expected}")
+    return errors, dict(
+        pair_count=len(pairs), ranks=sorted(ranks), tensor_count=len(shapes)
+    )
+
+
 def validate_submission_zip(
-    zip_path: str | pathlib.Path,
-    max_rank: int = 32,
-) -> Tuple[bool, List[str], Dict[str, object]]:
-    """Inspect a Kaggle Nemotron ``submission.zip`` for PEFT structure and rank<=32."""
-    path = pathlib.Path(zip_path)
-    errors: List[str] = []
-    summary: Dict[str, object] = {}
+    zip_path: str | pathlib.Path, max_rank: int = 32
+) -> tuple[bool, list[str], dict[str, object]]:
+    """Preflight a PEFT submission ZIP: root files, config, and safetensors A/B shapes.
 
-    if not path.is_file():
-        return False, [f"Archive not found: {path}"], summary
+    Streams ``adapter_model.safetensors`` to temporary disk and inspects tensor
+    header shapes via ``safe_open`` without allocating dense weights in RAM.
+    Does not load the base model or verify non-rank base dimensions.
+    """
+    from safetensors import SafetensorError, safe_open
 
-    with zipfile.ZipFile(path, "r") as zf:
-        names = zf.namelist()
-        summary["files"] = names
-
-        cfg_candidates = [n for n in names if n.endswith("adapter_config.json")]
-        weight_candidates = [
-            n
-            for n in names
-            if n.endswith("adapter_model.safetensors") or n.endswith("adapter_model.bin")
-        ]
-
-        if not cfg_candidates:
-            errors.append("Missing adapter_config.json inside submission.zip")
-        if not weight_candidates:
-            errors.append("Missing adapter_model.safetensors (or .bin) inside submission.zip")
-
-        if cfg_candidates:
-            cfg = json.loads(zf.read(cfg_candidates[0]).decode("utf-8"))
+    summary: dict[str, object] = {}
+    errors: list[str] = []
+    try:
+        with zipfile.ZipFile(zip_path) as zf:
+            names = zf.namelist()
+            summary["files"] = names
+            for file in ("adapter_config.json", "adapter_model.safetensors"):
+                if names.count(file) != 1:
+                    errors.append(f"Expected exactly one {file} at ZIP root")
+            if errors:
+                return False, errors, summary
+            cfg = json.loads(zf.read("adapter_config.json").decode("utf-8"))
+            errors.extend(validate_peft_adapter_config(cfg, max_rank))
+            if errors:
+                return False, errors, summary
             summary["adapter_config"] = cfg
-            errors.extend(validate_peft_adapter_config(cfg, max_rank=max_rank))
+            with tempfile.TemporaryDirectory() as tmp:
+                dest = pathlib.Path(tmp) / "adapter_model.safetensors"
+                with zf.open(dest.name) as src, dest.open("wb") as dst:
+                    shutil.copyfileobj(src, dst, 1024 * 1024)
+                with safe_open(str(dest), framework="np") as weights:
+                    shapes = {
+                        name: weights.get_slice(name).get_shape()
+                        for name in weights.keys()
+                    }
+                issues, details = _check_pairs(shapes, cfg, max_rank)
+                errors.extend(issues)
+                summary.update(details)
+    except (
+        OSError,
+        zipfile.BadZipFile,
+        UnicodeError,
+        ValueError,
+        SafetensorError,
+        RuntimeError,
+        re.error,
+    ) as err:
+        errors.append(f"Cannot validate archive: {err}")
+    return not errors, errors, summary
 
-    return (len(errors) == 0), errors, summary
+
+def pack_and_verify_adapter(
+    adapter_dir: str | pathlib.Path,
+    out_zip: str | pathlib.Path = "submission.zip",
+    max_rank: int = 32,
+) -> dict[str, object]:
+    """Pack only the two required PEFT files and replace ``out_zip`` only if preflight passes."""
+    src = pathlib.Path(adapter_dir)
+    output = pathlib.Path(out_zip)
+    names = ("adapter_config.json", "adapter_model.safetensors")
+    if output.resolve() in {(src / name).resolve() for name in names}:
+        raise ValueError("Output cannot replace an input file")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=output.parent) as root:
+        tmp = pathlib.Path(root) / "validated.zip"
+        with zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_STORED) as zf:
+            for name in names:
+                zf.write(src / name, name)
+        ok, errors, summary = validate_submission_zip(tmp, max_rank)
+        if not ok:
+            raise ValueError("; ".join(errors))
+        os.replace(tmp, output)
+    return summary
+
+
+if __name__ == "__main__":
+    import argparse
+
+    parser = argparse.ArgumentParser(
+        description="Preflight a PEFT LoRA submission.zip on CPU without loading the base model."
+    )
+    parser.add_argument("archive", type=pathlib.Path)
+    parser.add_argument("--max-rank", type=int, default=32)
+    args = parser.parse_args()
+    ok, errors, summary = validate_submission_zip(args.archive, max_rank=args.max_rank)
+    print(json.dumps(dict(ok=ok, errors=errors, summary=summary), indent=2))
+    raise SystemExit(0 if ok else 1)

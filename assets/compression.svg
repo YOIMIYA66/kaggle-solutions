@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 320" width="900" height="320" role="img" aria-labelledby="title description">
+<title id="title">How much of the LoRA update survives Rank-r compression?</title>
+<desc id="description">Rank 32 retains 95.59 percent of squared singular values with 0.209950 relative Frobenius error.</desc>
+<rect width="900" height="320" rx="14" fill="#f4f8fa"/>
+<g font-family="Arial, Helvetica, sans-serif">
+<text x="32" y="40" fill="#163447" font-size="24" font-weight="700" text-anchor="start">How much of the LoRA update survives Rank-r compression?</text>
+<text x="32" y="77" fill="#4b6470" font-size="16" font-weight="400" text-anchor="start">Rank</text>
+<text x="153" y="77" fill="#4b6470" font-size="16" font-weight="400" text-anchor="start">Squared singular values retained (L2)</text>
+<text x="652" y="77" fill="#4b6470" font-size="16" font-weight="400" text-anchor="start">Relative error</text>
+<text x="795" y="77" fill="#4b6470" font-size="16" font-weight="400" text-anchor="start">FP32</text>
+<text x="32" y="125" fill="#163447" font-size="22" font-weight="700" text-anchor="start">8</text>
+<rect x="153" y="103" width="400.00" height="26" fill="#dfe9ed" rx="3"/>
+<rect x="153" y="103" width="218.46" height="26" fill="#04776c" rx="3"/>
+<text x="563" y="124" fill="#04776c" font-size="17" font-weight="700" text-anchor="start">54.61%</text>
+<text x="652" y="124" fill="#355bb0" font-size="18" font-weight="700" text-anchor="start">0.673687</text>
+<text x="795" y="124" fill="#163447" font-size="17" font-weight="400" text-anchor="start">20 KiB</text>
+<text x="32" y="185" fill="#163447" font-size="22" font-weight="700" text-anchor="start">16</text>
+<rect x="153" y="163" width="400.00" height="26" fill="#dfe9ed" rx="3"/>
+<rect x="153" y="163" width="314.86" height="26" fill="#04776c" rx="3"/>
+<text x="563" y="184" fill="#04776c" font-size="17" font-weight="700" text-anchor="start">78.71%</text>
+<text x="652" y="184" fill="#355bb0" font-size="18" font-weight="700" text-anchor="start">0.461361</text>
+<text x="795" y="184" fill="#163447" font-size="17" font-weight="400" text-anchor="start">40 KiB</text>
+<text x="32" y="245" fill="#163447" font-size="22" font-weight="700" text-anchor="start">32</text>
+<rect x="153" y="223" width="400.00" height="26" fill="#dfe9ed" rx="3"/>
+<rect x="153" y="223" width="382.37" height="26" fill="#04776c" rx="3"/>
+<text x="563" y="244" fill="#04776c" font-size="17" font-weight="700" text-anchor="start">95.59%</text>
+<text x="652" y="244" fill="#355bb0" font-size="18" font-weight="700" text-anchor="start">0.209950</text>
+<text x="795" y="244" fill="#163447" font-size="17" font-weight="400" text-anchor="start">80 KiB</text>
+<text x="32" y="301" fill="#4b6470" font-size="15" font-weight="400" text-anchor="start">Synthetic matrix    /    512 × 128    /    seed 2026    /    FP32 counts only the two output factors</text>
+</g>
+</svg>
